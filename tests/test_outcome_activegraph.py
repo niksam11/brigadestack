@@ -264,3 +264,69 @@ def test_fork_and_diff_reflect_config_sensitivity(tmp_path, capsys):
     capsys.readouterr()
     assert outcome_cmd.diff(target=tmp_path, fork_a=fork_a, fork_b=fork_c, json_output=True) == 0
     assert json.loads(capsys.readouterr().out)["identical"] is True
+
+
+def _empty_projection(path):
+    path.write_text(json.dumps({"artifacts": {}}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("json_output", [False, True])
+def test_diff_fails_when_a_fork_file_is_missing(tmp_path, capsys, json_output):
+    present = _empty_projection(tmp_path / "A.json")
+    missing = tmp_path / "missing-b.json"
+
+    assert outcome_cmd.diff(target=tmp_path, fork_a=present, fork_b=missing, json_output=json_output) == 2
+    out, err = capsys.readouterr()
+    assert out == ""  # no "changed: none" and no JSON verdict
+    assert str(missing) in err
+    assert str(present) not in err
+
+
+def test_diff_fails_on_invalid_json_and_names_each_file_once(tmp_path, capsys):
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+
+    assert outcome_cmd.diff(target=tmp_path, fork_a=bad, fork_b=bad) == 2
+    out, err = capsys.readouterr()
+    assert "changed: none" not in out
+    assert err.count(str(bad)) == 1
+
+
+def test_diff_fails_when_projection_is_not_a_json_object(tmp_path, capsys):
+    good = _empty_projection(tmp_path / "A.json")
+    listy = tmp_path / "B.json"
+    listy.write_text("[]", encoding="utf-8")
+
+    assert outcome_cmd.diff(target=tmp_path, fork_a=good, fork_b=listy) == 2
+    assert str(listy) in capsys.readouterr().err
+
+
+def test_diff_names_both_unreadable_files(tmp_path, capsys):
+    a, b = tmp_path / "missing-a.json", tmp_path / "missing-b.json"
+
+    assert outcome_cmd.diff(target=tmp_path, fork_a=a, fork_b=b) == 2
+    err = capsys.readouterr().err
+    assert str(a) in err and str(b) in err
+
+
+def test_diff_of_empty_artifact_maps_is_still_identical(tmp_path, capsys):
+    a = _empty_projection(tmp_path / "A.json")
+    b = _empty_projection(tmp_path / "B.json")
+
+    assert outcome_cmd.diff(target=tmp_path, fork_a=a, fork_b=b) == 0
+    assert "changed: none" in capsys.readouterr().out
+    assert outcome_cmd.diff(target=tmp_path, fork_a=a, fork_b=b, json_output=True) == 0
+    assert json.loads(capsys.readouterr().out)["identical"] is True
+
+
+def test_outcome_diff_cli_exits_2_for_a_missing_file(tmp_path, capsys):
+    from brigade.cli import main
+
+    missing = tmp_path / "missing-a.json"
+    present = _empty_projection(tmp_path / "B.json")
+
+    assert main(["outcome", "diff", str(missing), str(present), "--target", str(tmp_path)]) == 2
+    out, err = capsys.readouterr()
+    assert "changed: none" not in out
+    assert str(missing) in err
